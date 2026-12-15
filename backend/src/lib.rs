@@ -1,3 +1,7 @@
+pub mod engine;
+pub mod geo;
+pub mod portfolio;
+
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
@@ -167,14 +171,7 @@ pub fn generate(count: usize, seed: u64) -> Vec<Policy> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn distance_km(lat1: f64, lng1: f64, lat2: f64, lng2: f64) -> f64 {
-        let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
-        let dp = p2 - p1;
-        let dl = (lng2 - lng1).to_radians();
-        let h = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
-        2.0 * 6371.0 * h.sqrt().asin()
-    }
+    use crate::geo::haversine_km as distance_km;
 
     #[test]
     fn same_seed_same_portfolio() {
