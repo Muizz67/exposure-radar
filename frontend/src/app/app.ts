@@ -1,12 +1,15 @@
-import { Component, signal } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { TopBar } from './features/top-bar/top-bar';
+import { ThresholdBanner } from './features/banner/threshold-banner';
+import { MapStage } from './features/map/map-stage';
+import { ResultsPanel } from './features/results/results-panel';
+import { DrawerHost } from './features/drawer/drawer-host';
 
+// SHARED FILE (layout shell, docs/superpowers/plans §Ownership Map). Frozen after Phase 1.
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet],
+  imports: [TopBar, ThresholdBanner, MapStage, ResultsPanel, DrawerHost],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './app.html',
-  styleUrl: './app.css'
 })
-export class App {
-  protected readonly title = signal('Exposure Radar');
-}
+export class App {}

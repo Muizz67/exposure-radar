@@ -2,9 +2,9 @@
 // Every feed client (core/api/feeds) normalises its raw DTOs into DisasterAlert,
 // so map layers, alert cards and "Use as storm" never know which feed an alert came from.
 
-export type FeedSource = 'gdacs' | 'usgs' | 'datagovmy' | 'metmalaysia';
+export type FeedSource = 'gdacs' | 'usgs' | 'datagovmy' | 'eonet' | 'metmalaysia';
 
-export type Hazard = 'cyclone' | 'flood' | 'earthquake' | 'heavy_rain' | 'wind' | 'volcano' | 'other';
+export type Hazard = 'cyclone' | 'flood' | 'earthquake' | 'heavy_rain' | 'wind' | 'volcano' | 'wildfire' | 'other';
 
 /**
  * Severity mapping used by normalisers:

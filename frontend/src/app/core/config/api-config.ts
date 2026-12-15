@@ -71,6 +71,14 @@ export const API_CONFIG = {
       enabled: environment.liveFeedsEnabled,
       fallback: { frames: '/fixtures/live/rainviewer.json' },
     },
+    eonet: {
+      baseUrl: '/ext/eonet',
+      // bbox = minLon,maxLat,maxLon,minLat (APAC box)
+      paths: { events: '/api/v3/events?status=open&days=30&bbox=90,25,150,-12' },
+      pollMs: 10 * MIN,
+      enabled: environment.liveFeedsEnabled,
+      fallback: { events: '/fixtures/live/eonet.json' },
+    },
     metmalaysia: {
       baseUrl: '/ext/met',
       // UNVERIFIED: needs a token to test. Confirm against the MET API docs before enabling.
@@ -109,6 +117,7 @@ export const API_CONFIG = {
     gdacs: 'GDACS, European Commission JRC',
     usgs: 'U.S. Geological Survey',
     datagovmy: 'data.gov.my (MET Malaysia, JPS)',
+    eonet: 'NASA EONET',
     metmalaysia: 'MET Malaysia',
     rainviewer: 'RainViewer',
   } satisfies Record<FeedId, string>,

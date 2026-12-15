@@ -23,6 +23,7 @@ export default {
   '/ext/gdacs': upstream(env('GDACS_BASE_URL', 'https://www.gdacs.org'), '/ext/gdacs'),
   '/ext/usgs': upstream(env('USGS_BASE_URL', 'https://earthquake.usgs.gov'), '/ext/usgs'),
   '/ext/datagovmy': upstream(env('DATAGOVMY_BASE_URL', 'https://api.data.gov.my'), '/ext/datagovmy'),
+  '/ext/eonet': upstream(env('EONET_BASE_URL', 'https://eonet.gsfc.nasa.gov'), '/ext/eonet'),
   '/ext/rainviewer': upstream(env('RAINVIEWER_BASE_URL', 'https://api.rainviewer.com'), '/ext/rainviewer'),
   '/ext/met': upstream(
     env('MET_BASE_URL', 'https://api.met.gov.my/v2.1'),
