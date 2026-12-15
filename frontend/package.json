@@ -6,7 +6,10 @@
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
-    "test": "ng test"
+    "test": "ng test",
+    "mock": "node mock-api/server.mjs",
+    "mock:dump": "node mock-api/server.mjs --dump",
+    "test:mock": "node --test \"mock-api/*.test.mjs\""
   },
   "private": true,
   "packageManager": "npm@11.7.0",

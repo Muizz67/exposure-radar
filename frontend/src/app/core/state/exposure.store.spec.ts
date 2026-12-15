@@ -1,8 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DESIGN_META } from '../../../testing/design-meta';
+import type { ExposureResponse } from '../api/exposure.types';
 import { ExposureStore } from './exposure.store';
 
 const KLANG = DESIGN_META.flood_zones.find((z) => z.id === 'klang')!;
@@ -94,5 +95,94 @@ describe('ExposureStore', () => {
     expect(store.radiusKm()).toBe(100);
     expect(store.mode()).toBe('typhoon');
     expect(store.trackHour()).toBe(18);
+  });
+});
+
+describe('ExposureStore request pipeline', () => {
+  const DEBOUNCE_MS = 150;
+  const response = (affected_count: number) => ({ affected_count }) as ExposureResponse;
+  let store: ExposureStore;
+  let http: HttpTestingController;
+
+  /** Runs pending signal effects, then moves the clock. */
+  const wait = (ms: number) => {
+    TestBed.tick();
+    vi.advanceTimersByTime(ms);
+  };
+  const nextCall = () => {
+    wait(DEBOUNCE_MS);
+    return http.expectOne('/api/exposure');
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    store = TestBed.inject(ExposureStore);
+    http = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => {
+    http.verify();
+    vi.useRealTimers();
+  });
+
+  const loadFirstResult = () => {
+    http.expectOne('/api/meta').flush(DESIGN_META);
+    nextCall().flush(response(1104));
+  };
+
+  it('loads the first result and reports progress', () => {
+    http.expectOne('/api/meta').flush(DESIGN_META);
+    const call = nextCall();
+    expect(store.status()).toBe('loading');
+    call.flush(response(1104));
+    expect(store.status()).toBe('ok');
+    expect(store.result()!.affected_count).toBe(1104);
+  });
+
+  it('cancels the stale request when the radius changes again', () => {
+    loadFirstResult();
+    store.setRadius(120);
+    const first = nextCall();
+    store.setRadius(200);
+    const second = nextCall();
+    expect(first.cancelled).toBe(true);
+    second.flush(response(2000));
+    expect(store.result()!.affected_count).toBe(2000);
+  });
+
+  it('turns a fast drag into one request with the last radius', () => {
+    loadFirstResult();
+    for (const km of [110, 120, 130, 140, 150]) {
+      store.setRadius(km);
+      wait(30);
+    }
+    const call = nextCall();
+    expect(call.request.body.event.radius_km).toBe(150);
+    call.flush(response(1));
+  });
+
+  it('keeps the last good result on 400, shows the message, then recovers', () => {
+    loadFirstResult();
+    store.setRadius(120);
+    nextCall().flush({ error: 'radius_km out of range' }, { status: 400, statusText: 'Bad Request' });
+    expect(store.status()).toBe('error');
+    expect(store.error()).toBe('radius_km out of range');
+    expect(store.result()!.affected_count).toBe(1104);
+
+    store.setRadius(130);
+    nextCall().flush(response(1300));
+    expect(store.status()).toBe('ok');
+    expect(store.error()).toBeNull();
+    expect(store.result()!.affected_count).toBe(1300);
+  });
+
+  it('retries meta when the backend is down at page load', () => {
+    http.expectOne('/api/meta').flush(null, { status: 504, statusText: 'Gateway Timeout' });
+    expect(store.status()).toBe('error');
+    expect(store.error()).toBe('Could not load scenario data');
+    wait(5000);
+    loadFirstResult();
+    expect(store.status()).toBe('ok');
+    expect(store.error()).toBeNull();
   });
 });

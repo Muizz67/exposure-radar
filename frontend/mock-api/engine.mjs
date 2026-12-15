@@ -32,6 +32,7 @@ export const META = {
   countries: ['ID', 'MY', 'SG', 'TH'],
   cities: CITIES.map(([name, country, lat, lon]) => ({ name, country, lat, lon })),
   product_types: PRODUCT_TYPES,
+  presets: [],
   forecast_track: {
     start: '2026-12-15T12:00:00+08:00',
     step_hours: 6,

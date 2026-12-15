@@ -1,8 +1,8 @@
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
-import { catchError, filter, of, switchMap } from 'rxjs';
+import { EMPTY, catchError, debounceTime, filter, retry, switchMap, timer } from 'rxjs';
 import { API_CONFIG } from '../config/api-config';
+import { ExposureApi, apiErrorMessage } from '../api/exposure.api';
 import type {
   ExposureEvent,
   ExposureRequest,
@@ -38,11 +38,11 @@ const DEFAULTS = {
 export const RADIUS_MIN_KM = 10;
 export const RADIUS_MAX_KM = 300;
 export const TRACK_MAX_HOUR = 48;
+const META_RETRY_MS = 5000;
 
 @Injectable({ providedIn: 'root' })
 export class ExposureStore {
-  private readonly http = inject(HttpClient);
-  private readonly api = API_CONFIG.backend;
+  private readonly api = inject(ExposureApi);
 
   readonly meta = signal<MetaResponse | null>(null);
   private readonly _mode = signal<Mode>(DEFAULTS.mode);
@@ -102,36 +102,57 @@ export class ExposureStore {
   readonly error = signal<string | null>(null);
 
   constructor() {
-    this.http.get<MetaResponse>(this.api.baseUrl + this.api.paths.meta).subscribe({
-      next: (m) => this.meta.set(m),
-      error: () => {
-        this.status.set('error');
-        this.error.set('Could not load scenario data');
-      },
-    });
+    this.loadMeta();
+    this.recalculateOnChange();
+  }
 
-    // Minimal fetch pipeline (F3). Dev B replaces it in Task B1 with debounce + resilient errors.
-    toObservable(this.request)
+  /** Nothing can be calculated without meta, so keep trying until the backend answers. */
+  private loadMeta(): void {
+    this.api
+      .meta()
       .pipe(
-        filter((r): r is ExposureRequest => r !== null),
-        switchMap((req) => {
-          this.status.set('loading');
-          return this.http
-            .post<ExposureResponse>(this.api.baseUrl + this.api.paths.exposure, req)
-            .pipe(catchError((e: HttpErrorResponse) => of(e)));
+        retry({
+          delay: () => {
+            this.fail('Could not load scenario data');
+            return timer(META_RETRY_MS);
+          },
         }),
         takeUntilDestroyed(),
       )
-      .subscribe((res) => {
-        if (res instanceof HttpErrorResponse) {
-          this.status.set('error');
-          this.error.set(res.error?.error ?? 'Exposure service unavailable');
-          return;
-        }
-        this.result.set(res);
+      .subscribe((meta) => this.meta.set(meta));
+  }
+
+  /**
+   * Debounce groups a fast drag into one call; switchMap cancels a call that a newer one replaces.
+   * catchError sits inside switchMap so a failed call doesn't stop later ones. `result` is left
+   * alone on failure: the last good numbers stay on screen.
+   */
+  private recalculateOnChange(): void {
+    toObservable(this.request)
+      .pipe(
+        filter((request) => request !== null),
+        debounceTime(API_CONFIG.backend.debounceMs),
+        switchMap((request) => {
+          this.status.set('loading');
+          return this.api.exposure(request).pipe(
+            catchError((err: unknown) => {
+              this.fail(apiErrorMessage(err));
+              return EMPTY;
+            }),
+          );
+        }),
+        takeUntilDestroyed(),
+      )
+      .subscribe((result) => {
+        this.result.set(result);
         this.status.set('ok');
         this.error.set(null);
       });
+  }
+
+  private fail(message: string): void {
+    this.status.set('error');
+    this.error.set(message);
   }
 
   setMode(m: Mode): void {
