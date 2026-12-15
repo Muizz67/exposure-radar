@@ -1,9 +1,17 @@
 import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { ExposureMap } from './exposure-map';
 
-// Owner: Dev A. Stub from F1; built in A2-A7.
+// Owner: Dev A. Left half of the screen: map, scenario panel, legend, controls, timeline.
 @Component({
   selector: 'app-map-stage',
+  imports: [ExposureMap],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<section class="relative flex-1 min-w-0 bg-[#0B1220] min-h-[58vh]" aria-label="Exposure map"></section>`,
+  template: `
+    <section class="relative flex flex-col lg:block flex-1 min-w-0 bg-slate-50 lg:bg-[#0B1220]" aria-label="Exposure map">
+      <div class="relative h-[58vh] lg:h-auto lg:absolute lg:inset-0 bg-[#0B1220] overflow-hidden">
+        <app-exposure-map />
+      </div>
+    </section>
+  `,
 })
 export class MapStage {}
