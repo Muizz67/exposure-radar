@@ -76,7 +76,7 @@ export class ExposureMap {
       const zones = this.exposure.meta()?.flood_zones ?? [];
       const zoneId = this.exposure.floodZone()?.id ?? null;
       if (!event) return;
-      this.eventLayer.render(event, zones, zoneId);
+      this.eventLayer.render(event, zones, zoneId, this.exposure.meta()?.forecast_track);
       untracked(() => this.centreOnFirstEvent());
     });
 

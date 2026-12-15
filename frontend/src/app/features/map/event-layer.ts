@@ -1,5 +1,5 @@
 import * as L from 'leaflet';
-import type { ExposureEvent, FloodZone, LatLon } from '../../core/api/exposure.types';
+import type { ExposureEvent, FloodZone, ForecastTrack, LatLon } from '../../core/api/exposure.types';
 import { ringRadiiMeters } from './map-geometry';
 
 const KM_PER_DEG = 111.32;
@@ -13,10 +13,14 @@ export class EventLayer {
   /**
    * @param zones all known flood zones (drawn dimmed in flood mode)
    * @param selectedZoneId id of the zone in the event; an id not in `zones` (e.g. 'alert') draws the event polygon itself
+   * @param track forecast track, drawn as a dashed line in typhoon mode
    */
-  render(event: ExposureEvent, zones: FloodZone[], selectedZoneId: string | null): void {
+  render(event: ExposureEvent, zones: FloodZone[], selectedZoneId: string | null, track?: ForecastTrack): void {
     this.group.clearLayers();
-    if (event.kind === 'circle') this.renderTyphoon(event.center, event.radius_km);
+    if (event.kind === 'circle') {
+      if (track) this.renderTrack(track);
+      this.renderTyphoon(event.center, event.radius_km);
+    }
     else this.renderFlood(event.points, zones, selectedZoneId);
   }
 
@@ -42,6 +46,17 @@ export class EventLayer {
     const dLat = radiusKm / KM_PER_DEG;
     const dLon = dLat / Math.cos((center.lat * Math.PI) / 180);
     this.currentBounds = L.latLngBounds([center.lat - dLat, center.lon - dLon], [center.lat + dLat, center.lon + dLon]);
+  }
+
+  private renderTrack(track: ForecastTrack): void {
+    this.group.addLayer(
+      L.polyline(toLatLngs(track.points), { color: '#475569', opacity: 0.8, weight: 1.6, dashArray: '6 4', interactive: false }),
+    );
+    track.points.forEach((p, i) => {
+      const fix = L.circleMarker([p.lat, p.lon], { radius: 3, color: '#475569', weight: 1.4, fillColor: '#FFFFFF', fillOpacity: 1, interactive: false });
+      if (i % 2 === 0) fix.bindTooltip(`+${i * track.step_hours}h`, { permanent: true, direction: 'bottom', className: 'track-label' });
+      this.group.addLayer(fix);
+    });
   }
 
   private renderFlood(points: LatLon[], zones: FloodZone[], selectedZoneId: string | null): void {

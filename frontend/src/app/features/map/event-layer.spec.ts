@@ -43,6 +43,22 @@ describe('EventLayer', () => {
     expect(circles(layer).map((c) => c.getRadius()).sort((a, b) => a - b)).toEqual([28_000, 56_000, 80_000]);
   });
 
+  it('draws the dashed forecast track through every fix in typhoon mode', () => {
+    const layer = new EventLayer();
+    layer.render({ kind: 'circle', center: { lat: 5.42, lon: 100.3 }, radius_km: 100 }, ZONES, null, DESIGN_META.forecast_track);
+    const lines = layer.group.getLayers().filter((l): l is L.Polyline => l instanceof L.Polyline && !(l instanceof L.Polygon));
+    expect(lines).toHaveLength(1);
+    expect(lines[0].getLatLngs()).toHaveLength(9);
+    expect(lines[0].options.dashArray).toBe('6 4');
+  });
+
+  it('does not draw the forecast track in flood mode', () => {
+    const layer = new EventLayer();
+    layer.render({ kind: 'polygon', points: ZONES[0].points }, ZONES, ZONES[0].id, DESIGN_META.forecast_track);
+    const lines = layer.group.getLayers().filter((l) => l instanceof L.Polyline && !(l instanceof L.Polygon));
+    expect(lines).toHaveLength(0);
+  });
+
   it('returns bounds that cover the event, for "fit"', () => {
     const layer = new EventLayer();
     layer.render({ kind: 'circle', center: { lat: 5.42, lon: 100.3 }, radius_km: 100 }, ZONES, null);
