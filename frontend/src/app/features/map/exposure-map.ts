@@ -62,7 +62,7 @@ import { PolicyDotsLayer } from './policy-dots-layer';
       </div>
     }
 
-    <div class="absolute right-4 bottom-8 z-[1000] rounded-xl bg-slate-900/90 text-slate-100 ring-1 ring-white/10 px-3 py-2.5 text-xs space-y-1.5">
+    <div class="hidden sm:block absolute right-4 bottom-[112px] z-[1000] rounded-xl bg-slate-900/90 text-slate-100 ring-1 ring-white/10 px-3 py-2.5 text-xs space-y-1.5">
       <p class="font-semibold text-[11px] uppercase tracking-wide text-slate-300">Severity</p>
       <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#EF4444]"></span>Severe · inner 35%</p>
       <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#FB923C]"></span>High · 35–70%</p>
