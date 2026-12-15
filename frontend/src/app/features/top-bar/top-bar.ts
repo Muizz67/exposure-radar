@@ -15,9 +15,10 @@ import { scenarioLabel, timingLabel } from './scenario-label';
           <p class="text-xs text-slate-600">Catastrophe exposure simulator</p>
         </div>
       </div>
-      <div class="flex items-center gap-2 min-w-0 flex-1">
+      <!-- Below sm the label gets its own full-width row (last) so it wraps instead of truncating to "Typh…". -->
+      <div class="flex items-center gap-2 min-w-0 basis-full order-last sm:basis-auto sm:order-none sm:flex-1">
         <span class="hidden sm:inline-flex items-center rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">Scenario</span>
-        <p id="scenarioLabel" class="text-sm font-medium truncate">{{ label() }}</p>
+        <p id="scenarioLabel" class="text-sm font-medium sm:truncate">{{ label() }}</p>
       </div>
       @if (timing(); as t) {
         <span id="apiStatus" title="Time the exposure calculation took"

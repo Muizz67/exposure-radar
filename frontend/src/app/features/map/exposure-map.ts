@@ -7,6 +7,7 @@ import {
   afterNextRender,
   effect,
   inject,
+  input,
   untracked,
   viewChild,
 } from '@angular/core';
@@ -23,6 +24,7 @@ import { EventLayer } from './event-layer';
 import { centreFromClick } from './map-click';
 import { bandIndex } from './map-geometry';
 import { PolicyDotsLayer } from './policy-dots-layer';
+import { observeResize } from './map-resize';
 
 /** Leaflet map: base tiles, policy dots coloured by band, and the simulated event. */
 @Component({
@@ -32,20 +34,24 @@ import { PolicyDotsLayer } from './policy-dots-layer';
   template: `
     <div #mapEl class="absolute inset-0" [class.cursor-crosshair]="exposure.mode() === 'typhoon'"></div>
 
-    <div class="absolute top-4 right-4 z-[1000] flex flex-col rounded-xl overflow-hidden bg-white shadow-lg ring-1 ring-black/5">
+    <!-- Compact (short map): one horizontal row, so the column cannot run into the legend/timeline. -->
+    <div id="mapControls" class="absolute top-4 right-4 z-[1000] flex rounded-xl overflow-hidden bg-white shadow-lg ring-1 ring-black/5 divide-slate-200"
+      [class.flex-col]="!compactControls()" [class.divide-y]="!compactControls()"
+      [class.flex-row]="compactControls()" [class.divide-x]="compactControls()">
       <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 text-lg" aria-label="Zoom in" (click)="zoomIn()">+</button>
-      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 border-t border-slate-200 text-lg" aria-label="Zoom out" (click)="zoomOut()">−</button>
-      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 border-t border-slate-200" aria-label="Centre on event" (click)="fitEvent()">⌖</button>
-      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 border-t border-slate-200 disabled:opacity-40"
+      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 text-lg" aria-label="Zoom out" (click)="zoomOut()">−</button>
+      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100" aria-label="Centre on event" (click)="fitEvent()">⌖</button>
+      <button type="button" class="w-11 h-11 grid place-items-center hover:bg-slate-100 disabled:opacity-40"
         aria-label="Show my location" [disabled]="!canLocate" [title]="canLocate ? 'Show my location' : 'Location is not available in this browser'"
         (click)="locateMe()">◉</button>
-      <button type="button" class="w-11 h-11 grid place-items-center border-t border-slate-200 text-xs font-semibold"
+      <button type="button" class="w-11 h-11 grid place-items-center text-xs font-semibold"
         [class]="mapStore.radarOn() ? 'bg-sky-600 text-white' : 'hover:bg-slate-100'"
         [attr.aria-pressed]="mapStore.radarOn()" aria-label="Rain radar" title="Live rain radar (RainViewer)" (click)="toggleRadar()">Rain</button>
     </div>
 
     @if (mapStore.radarOn()) {
-      <div class="absolute top-4 right-20 z-[1000] w-56 rounded-xl bg-white shadow-lg ring-1 ring-black/5 px-3 py-2 text-xs">
+      <div class="absolute z-[1000] w-56 max-w-[calc(100%-2rem)] rounded-xl bg-white shadow-lg ring-1 ring-black/5 px-3 py-2 text-xs"
+        [style.top.px]="compactControls() ? 68 : 16" [style.right.px]="compactControls() ? 16 : 80">
         @if (radar.frames().frames.length) {
           <div class="flex items-center justify-between mb-1">
             <label for="radarFrame" class="font-medium text-slate-700">Rain radar</label>
@@ -61,18 +67,11 @@ import { PolicyDotsLayer } from './policy-dots-layer';
         }
       </div>
     }
-
-    <div class="hidden sm:block absolute right-4 bottom-[112px] z-[1000] rounded-xl bg-slate-900/90 text-slate-100 ring-1 ring-white/10 px-3 py-2.5 text-xs space-y-1.5">
-      <p class="font-semibold text-[11px] uppercase tracking-wide text-slate-300">Severity</p>
-      <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#EF4444]"></span>Severe · inner 35%</p>
-      <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#FB923C]"></span>High · 35–70%</p>
-      <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#FACC15]"></span>Moderate · outer ring</p>
-      <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-slate-500"></span>Not affected / filtered</p>
-      <p class="text-slate-400 pt-0.5">Dot size = insured value</p>
-    </div>
   `,
 })
 export class ExposureMap {
+  /** Set by the map stage when the map is short: lay the controls out in one row. */
+  readonly compactControls = input(false);
   protected readonly exposure = inject(ExposureStore);
   protected readonly mapStore = inject(MapStore);
   protected readonly radar = inject(RainViewerClient);
@@ -96,12 +95,16 @@ export class ExposureMap {
   private readonly alerts = inject(AlertsStore);
   private readonly alertLayer = new AlertLayer((id) => this.ui.select({ kind: 'alert', id }));
   private centredOnce = false;
+  private stopResize: () => void = () => {};
 
   constructor() {
     this.mapStore.loadPoints();
 
     afterNextRender(() => this.initMap());
-    inject(DestroyRef).onDestroy(() => this.map?.remove());
+    inject(DestroyRef).onDestroy(() => {
+      this.stopResize();
+      this.map?.remove();
+    });
 
     effect(() => this.dots.setPoints(this.mapStore.points()));
 
@@ -209,6 +212,8 @@ export class ExposureMap {
     this.centreOnFirstEvent();
     // The container may size after first paint (flex layout); let Leaflet re-measure.
     setTimeout(() => this.map?.invalidateSize(), 0);
+    // Leaflet only tracks window resizes; also re-measure when just the container changes.
+    this.stopResize = observeResize(this.mapEl().nativeElement, () => this.map?.invalidateSize());
   }
 
   private centreOnFirstEvent(): void {
