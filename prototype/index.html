@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exposure Radar — prototype</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#5f6b7a; --line:#e3e6ea; --accent:#0b5cad; --hit:#d1342f; --warn:#fff4e5; --warnline:#e8a33d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:10px 16px; background:var(--ink); color:#fff; display:flex; gap:12px; align-items:baseline; }
+  header h1 { font-size:16px; margin:0; } header span { color:#aab3bf; font-size:12px; }
+  main { display:grid; grid-template-columns: minmax(420px, 1.1fr) 1fr; height:calc(100vh - 40px); }
+  .left { display:flex; flex-direction:column; border-right:1px solid var(--line); min-height:0; }
+  .controls { padding:10px 14px; background:var(--card); border-bottom:1px solid var(--line); display:grid; grid-template-columns:repeat(4, auto); gap:8px 14px; align-items:center; }
+  .controls label { font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:2px; }
+  .controls .wide { grid-column: span 2; }
+  #map { flex:1; min-height:300px; }
+  .hint { font-size:12px; color:var(--muted); padding:6px 14px; background:var(--card); border-top:1px solid var(--line); }
+  .right { overflow:auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .card h2 { font-size:13px; margin:0 0 8px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.03em; display:flex; justify-content:space-between; align-items:center; }
+  .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .kpi .v { font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; } .kpi .l { font-size:12px; color:var(--muted); }
+  .kpi.loss .v { color:var(--hit); }
+  .bar { display:grid; grid-template-columns:120px 1fr 90px; gap:8px; align-items:center; margin:3px 0; font-size:13px; }
+  .bar .track { background:#eef1f4; border-radius:3px; height:14px; } .bar .fill { background:var(--accent); height:100%; border-radius:3px; }
+  .bar .n { text-align:right; font-variant-numeric:tabular-nums; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:4px 6px; border-bottom:1px solid var(--line); } th { color:var(--muted); font-weight:600; font-size:12px; }
+  td.n, th.n { text-align:right; font-variant-numeric:tabular-nums; }
+  .alert { background:var(--warn); border-color:var(--warnline); }
+  .alert ul { margin:0; padding-left:18px; } .ok { color:var(--muted); }
+  .empty { color:var(--muted); font-style:italic; }
+  select, input { font:inherit; }
+</style>
+</head>
+<body>
+<header><h1>Exposure Radar</h1><span>prototype — client-side mock of the API, dummy data from backend/data/policies.json</span></header>
+<main>
+  <section class="left">
+    <div class="controls">
+      <label>Event
+        <select id="eventType"><option value="typhoon">Typhoon</option><option value="flood">Flood</option></select>
+      </label>
+      <label class="wide">Radius: <b id="radiusLabel"></b>
+        <input id="radius" type="range" min="5" max="800" step="5" value="150">
+      </label>
+      <label>Country <select id="country"><option value="">All</option></select></label>
+      <label>Product
+        <select id="ptype"><option value="">All</option><option value="home">Home</option><option value="shop">Shop</option><option value="car">Car</option></select>
+      </label>
+      <label>Min insured value (RM)
+        <input id="minValue" type="number" min="0" step="100000" value="0" style="width:130px">
+      </label>
+    </div>
+    <div id="map"></div>
+    <div class="hint">Click the map to move the storm centre. Drag the slider to resize it.</div>
+  </section>
+
+  <section class="right">
+    <div class="card kpis">
+      <div class="kpi"><div class="v" id="kCount">–</div><div class="l">Affected policies</div></div>
+      <div class="kpi"><div class="v" id="kValue">–</div><div class="l">Total insured value (worst case)</div></div>
+      <div class="kpi loss"><div class="v" id="kLoss">–</div><div class="l">Estimated loss</div></div>
+    </div>
+
+    <div class="card" id="alertCard">
+      <h2>City threshold alert <span id="thresholdLabel" style="text-transform:none;font-weight:400"></span></h2>
+      <div id="alerts"></div>
+    </div>
+
+    <div class="card">
+      <h2>Estimated loss by
+        <select id="groupBy"><option value="country">Country</option><option value="type">Product type</option><option value="city">City</option></select>
+      </h2>
+      <div id="chart"></div>
+    </div>
+
+    <div class="card">
+      <h2>Top 10 policies by estimated loss</h2>
+      <table><thead><tr><th>Policy</th><th>Type</th><th>City</th><th class="n">Insured</th><th class="n">Est. loss</th></tr></thead><tbody id="top10"></tbody></table>
+    </div>
+
+    <div class="card">
+      <h2>Customers to warn first</h2>
+      <table><thead><tr><th>Customer</th><th>Phone</th><th class="n">Policies</th><th class="n">Est. loss</th></tr></thead><tbody id="warn"></tbody></table>
+    </div>
+  </section>
+</main>
+
+<script>
+// ---- "backend config" (SPEC: damage factors + threshold live in backend config) ----
+const DAMAGE = {
+  typhoon: { home: 0.40, shop: 0.35, car: 0.20 },
+  flood:   { home: 0.50, shop: 0.60, car: 0.80 },
+};
+const CITY_THRESHOLD = 50_000_000;
+const COUNTRY_NAMES = { MY:'Malaysia', SG:'Singapore', ID:'Indonesia', TH:'Thailand', PH:'Philippines', TW:'Taiwan', HK:'Hong Kong', CN:'China', VN:'Vietnam', JP:'Japan' };
+
+// ---- mock API: same inputs/outputs the Rust endpoint should have ----
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const r = Math.PI / 180, dLat = (lat2 - lat1) * r, dLng = (lng2 - lng1) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
+}
+
+function simulate(policies, ev, f) {
+  const factors = DAMAGE[ev.type];
+  const hits = [];
+  for (const p of policies) {
+    if (f.country && p.country !== f.country) continue;
+    if (f.type && p.type !== f.type) continue;
+    if (p.sumInsured < f.minValue) continue;
+    if (haversineKm(ev.lat, ev.lng, p.lat, p.lng) > ev.radiusKm) continue;
+    hits.push({ ...p, loss: p.sumInsured * factors[p.type] });
+  }
+  const sumBy = key => {
+    const m = new Map();
+    for (const h of hits) m.set(h[key], (m.get(h[key]) || 0) + h.loss);
+    return [...m].map(([k, loss]) => ({ key: k, loss })).sort((a, b) => b.loss - a.loss);
+  };
+  // shortcut: dummy data has no customer_id, so a customer = name + phone; switch to customer_id once the seed has it
+  const cust = new Map();
+  for (const h of hits) {
+    const k = h.customerName + '|' + h.customerPhone;
+    const c = cust.get(k) || { name: h.customerName, phone: h.customerPhone, policies: 0, loss: 0 };
+    c.policies++; c.loss += h.loss; cust.set(k, c);
+  }
+  const byCity = sumBy('city');
+  return {
+    ids: new Set(hits.map(h => h.id)),
+    count: hits.length,
+    totalInsured: hits.reduce((s, h) => s + h.sumInsured, 0),
+    estimatedLoss: hits.reduce((s, h) => s + h.loss, 0),
+    breakdown: { country: sumBy('country'), type: sumBy('type'), city: byCity },
+    top10: [...hits].sort((a, b) => b.loss - a.loss).slice(0, 10),
+    alerts: byCity.filter(c => c.loss > CITY_THRESHOLD),
+    warn: [...cust.values()].sort((a, b) => b.loss - a.loss).slice(0, 10),
+  };
+}
+
+// ---- UI ----
+const $ = id => document.getElementById(id);
+const rm = n => 'RM ' + (n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(0) + 'k' : n.toFixed(0));
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+const label = (group, k) => group === 'country' ? (COUNTRY_NAMES[k] || k) : group === 'type' ? k[0].toUpperCase() + k.slice(1) : k;
+
+const ev = { type: 'typhoon', lat: 14.5995, lng: 120.9842, radiusKm: 150 }; // starts over Manila
+let policies = [], dots = [], last = null;
+
+const map = L.map('map', { preferCanvas: true }).setView([15, 115], 4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+const storm = L.circle([ev.lat, ev.lng], { radius: ev.radiusKm * 1000, color: '#d1342f', weight: 2, fillOpacity: 0.08, interactive: false }).addTo(map);
+map.on('click', e => { ev.lat = e.latlng.lat; ev.lng = e.latlng.lng; run(); });
+
+function run() {
+  ev.type = $('eventType').value;
+  ev.radiusKm = +$('radius').value;
+  $('radiusLabel').textContent = ev.radiusKm + ' km';
+  const f = { country: $('country').value, type: $('ptype').value, minValue: +$('minValue').value || 0 };
+  last = simulate(policies, ev, f);
+
+  storm.setLatLng([ev.lat, ev.lng]).setRadius(ev.radiusKm * 1000);
+  dots.forEach((d, i) => {
+    const hit = last.ids.has(policies[i].id);
+    if (d._hit !== hit) { d._hit = hit; d.setStyle(hit ? { color: '#d1342f', fillColor: '#d1342f', radius: 3 } : { color: '#7a8796', fillColor: '#7a8796', radius: 2 }); }
+  });
+  render();
+}
+
+function render() {
+  const r = last;
+  $('kCount').textContent = r.count.toLocaleString();
+  $('kValue').textContent = rm(r.totalInsured);
+  $('kLoss').textContent = rm(r.estimatedLoss);
+
+  $('thresholdLabel').textContent = 'limit ' + rm(CITY_THRESHOLD) + ' per city';
+  $('alertCard').classList.toggle('alert', r.alerts.length > 0);
+  $('alerts').innerHTML = r.alerts.length
+    ? '<ul>' + r.alerts.map(a => `<li><b>${esc(a.key)}</b>: ${rm(a.loss)} estimated loss (${(a.loss / CITY_THRESHOLD).toFixed(1)}× limit)</li>`).join('') + '</ul>'
+    : '<span class="ok">No city is over the limit.</span>';
+
+  const g = $('groupBy').value, rows = r.breakdown[g].slice(0, 12), max = rows[0]?.loss || 1;
+  $('chart').innerHTML = rows.length
+    ? rows.map(b => `<div class="bar"><span>${esc(label(g, b.key))}</span><div class="track"><div class="fill" style="width:${(b.loss / max * 100).toFixed(1)}%"></div></div><span class="n">${rm(b.loss)}</span></div>`).join('')
+    : '<div class="empty">No affected policies.</div>';
+
+  $('top10').innerHTML = r.top10.map(p => `<tr><td>${esc(p.id)}</td><td>${p.type}</td><td>${esc(p.city)}</td><td class="n">${rm(p.sumInsured)}</td><td class="n">${rm(p.loss)}</td></tr>`).join('')
+    || '<tr><td colspan="5" class="empty">No affected policies.</td></tr>';
+
+  $('warn').innerHTML = r.warn.map(c => `<tr><td>${esc(c.name)}</td><td>${esc(c.phone)}</td><td class="n">${c.policies}</td><td class="n">${rm(c.loss)}</td></tr>`).join('')
+    || '<tr><td colspan="4" class="empty">No customers affected.</td></tr>';
+}
+
+['eventType', 'radius', 'country', 'ptype', 'minValue'].forEach(id => $(id).addEventListener('input', run));
+$('groupBy').addEventListener('change', render);
+
+fetch('../backend/data/policies.json').then(r => r.json()).then(data => {
+  policies = data;
+  for (const c of [...new Set(data.map(p => p.country))].sort())
+    $('country').insertAdjacentHTML('beforeend', `<option value="${c}">${esc(COUNTRY_NAMES[c] || c)}</option>`);
+  dots = data.map(p => L.circleMarker([p.lat, p.lng], { radius: 2, weight: 1, color: '#7a8796', fillColor: '#7a8796', fillOpacity: 0.7, interactive: false }).addTo(map));
+  run();
+});
+</script>
+</body>
+</html>
