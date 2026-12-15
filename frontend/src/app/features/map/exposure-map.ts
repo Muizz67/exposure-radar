@@ -14,9 +14,11 @@ import * as L from 'leaflet';
 import { API_CONFIG } from '../../core/config/api-config';
 import { RainViewerClient } from '../../core/api/feeds/rainviewer.client';
 import { frameTimeLabel, radarTileUrl } from '../../core/api/feeds/rainviewer.parse';
+import { AlertsStore } from '../../core/state/alerts.store';
 import { ExposureStore } from '../../core/state/exposure.store';
 import { MapStore } from '../../core/state/map.store';
 import { UiStore } from '../../core/state/ui.store';
+import { AlertLayer } from './alert-layer';
 import { EventLayer } from './event-layer';
 import { centreFromClick } from './map-click';
 import { bandIndex } from './map-geometry';
@@ -91,6 +93,8 @@ export class ExposureMap {
   private map: L.Map | null = null;
   private readonly dots = new PolicyDotsLayer((id) => this.ui.select({ kind: 'policy', id }));
   private readonly eventLayer = new EventLayer();
+  private readonly alerts = inject(AlertsStore);
+  private readonly alertLayer = new AlertLayer((id) => this.ui.select({ kind: 'alert', id }));
   private centredOnce = false;
 
   constructor() {
@@ -100,6 +104,8 @@ export class ExposureMap {
     inject(DestroyRef).onDestroy(() => this.map?.remove());
 
     effect(() => this.dots.setPoints(this.mapStore.points()));
+
+    effect(() => this.alertLayer.render(this.alerts.visibleAlerts()));
 
     effect(() => {
       const res = this.exposure.result();
@@ -198,6 +204,7 @@ export class ExposureMap {
     L.tileLayer(url, { attribution, maxZoom }).addTo(this.map);
     this.eventLayer.group.addTo(this.map);
     this.dots.group.addTo(this.map);
+    this.alertLayer.group.addTo(this.map);
     this.map.on('click', (e: L.LeafletMouseEvent) => this.handleMapClick(e.latlng.lat, e.latlng.lng));
     this.centreOnFirstEvent();
     // The container may size after first paint (flex layout); let Leaflet re-measure.
