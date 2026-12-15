@@ -14,7 +14,8 @@ export class MapStore {
   readonly points = signal<PolicyPoint[]>([]);
   readonly pointsError = signal<string | null>(null);
   readonly radarOn = signal(false);
-  readonly radarFrame = signal(0);
+  /** Index into the radar frames; -1 = latest. */
+  readonly radarFrame = signal(-1);
 
   loadPoints(): void {
     if (this.requested) return;
