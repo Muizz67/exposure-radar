@@ -140,6 +140,35 @@ Response:
 
 **Performance budget:** `POST /api/exposure` under 20 ms server time at 5k policies and under 200 ms at 100k. First dashboard paint under 2 s. (The brief fails anything at 30 s.)
 
+### 3.1 Amendment, 2026-12-15 (follows docs/design/exposure-radar.html)
+
+These changes override the matching parts of §3 above. Field names are final.
+
+- Money fields drop the `_usd` suffix and add a top-level `"currency": "MYR"`. That gives `total_insured`, `portfolio_insured`, `insured` (in breakdowns, top policies and the warn list), and `threshold` (in city alerts).
+- Request changes:
+  - `city_threshold` (default 150000000)
+  - `filters.min_insured` (default 0)
+  - `warn_limit` (1..10000, default 50)
+  - `filters.countries` uses ISO-2 `MY|SG|TH|ID`
+- Response additions:
+  - `severe_count`, `severe_insured`
+  - `top_policies[].band` and `warn_list[].band`, each `"severe"|"high"|"moderate"`
+  - `warn_list[]` also gains `country` and `product_type`
+  - `distance_km` is now always a number; for polygons it is the distance to the centroid
+  - `affected_ids` is replaced by `affected: [id, band][]`
+- Warn list order: band (severe first), then `distance_km` asc, then `insured` desc, then `id` asc. The list is truncated to `warn_limit`, and `affected_count` stays the full total.
+- `GET /api/meta` changes:
+  - `countries` becomes `["ID","MY","SG","TH"]`, and `cities` lists the 18 design cities
+  - adds `forecast_track: { start: "2026-12-15T12:00:00+08:00", step_hours: 6, points: LatLon[9] }`
+  - adds `flood_zones: { id, name, subtitle, points: LatLon[] }[]`
+  - `default_city_threshold` becomes 150000000, and `default_city_threshold_usd` is removed
+- `GET /api/policies/points` rows become `[id, lat, lon, insured, product_type]`.
+- New: `GET /api/policies/{id}` returns `{ id, customer_name, country, city, product_type, lat, lon, insured }`, or 404 `{ "error": "not found" }`.
+- Portfolio: the mock dumps `data/portfolio.csv` (Task F2). **The Rust server loads that file instead of generating its own**, so mock and Rust return identical numbers.
+
+Backend sign-off: ___ (pending)
+
+
 ---
 
 ## 4. Backend layout (Rust)

@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exposure Radar · Catastrophe Exposure Simulator</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+  if (window.tailwind) tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+        colors: {
+          sev: { severe: '#B91C1C', high: '#EA580C', moderate: '#CA8A04' },
+          ink: { 900: '#0F172A' }
+        }
+      }
+    }
+  };
+</script>
+<style>
+  .tabular { font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: #4F46E5; }
+  .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scroll-thin::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 8px; }
+  #map { cursor: crosshair; }
+  #map.flood { cursor: default; }
+  .drawer { transition: transform .22s ease; }
+  .fade { transition: opacity .2s ease; }
+  :focus-visible { outline: 2px solid #4F46E5; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .drawer, .fade { transition: none; } }
+</style>
+</head>
+<body class="bg-slate-100 text-slate-900 font-sans antialiased">
+<div class="min-h-screen lg:h-screen flex flex-col">
+
+  <!-- ===== Top bar ===== -->
+  <header class="bg-white border-b border-slate-200 px-4 lg:px-6 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div class="flex items-center gap-2.5 mr-2">
+      <span class="grid place-items-center w-9 h-9 rounded-xl bg-indigo-600 text-white"><i data-lucide="radar" class="w-5 h-5"></i></span>
+      <div class="leading-tight">
+        <p class="font-semibold text-[15px]">Exposure Radar</p>
+        <p class="text-xs text-slate-600">Catastrophe exposure simulator</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2 min-w-0 flex-1">
+      <span class="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700"><i data-lucide="activity" class="w-3.5 h-3.5"></i>Scenario</span>
+      <p id="scenarioLabel" class="text-sm font-medium truncate">Typhoon · T+18h · 100 km</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="apiStatus" class="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 text-emerald-800 px-2.5 py-1 text-xs font-medium tabular" title="Time the exposure calculation took">
+        <i data-lucide="zap" class="w-3.5 h-3.5"></i><span>0 ms · 5,000 scanned</span>
+      </span>
+      <button id="btnExportTop" class="inline-flex items-center gap-1.5 h-10 px-3 rounded-lg border border-slate-300 text-sm font-medium hover:bg-slate-50">
+        <i data-lucide="download" class="w-4 h-4"></i><span class="hidden sm:inline">Export warn list</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ===== Threshold alert banner ===== -->
+  <div id="thresholdBanner" role="alert" class="hidden bg-red-700 text-white px-4 lg:px-6 py-2.5 text-sm flex items-center gap-3">
+    <i data-lucide="siren" class="w-5 h-5 shrink-0"></i>
+    <p id="thresholdText" class="flex-1"></p>
+    <button id="bannerView" class="h-9 px-3 rounded-md bg-white/15 hover:bg-white/25 font-medium text-sm">View cities</button>
+  </div>
+
+  <main class="flex-1 flex flex-col lg:flex-row min-h-0">
+
+    <!-- ===== Map stage ===== -->
+    <section class="relative flex flex-col lg:block flex-1 min-w-0 bg-slate-50 lg:bg-[#0B1220]" aria-label="Exposure map">
+
+      <!-- Scenario controls (floating on desktop, stacked on mobile) -->
+      <div class="lg:absolute lg:top-4 lg:left-4 z-20 lg:w-[320px] bg-white lg:rounded-2xl lg:shadow-2xl lg:ring-1 lg:ring-black/5 p-4 border-b border-slate-200 lg:border-0">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-sm font-semibold">Scenario</h2>
+          <button id="btnReset" class="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-900 h-8 px-2 rounded-md hover:bg-indigo-50"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>Reset</button>
+        </div>
+
+        <div class="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl mb-4" role="group" aria-label="Catastrophe type">
+          <button data-mode="typhoon" class="mode-btn h-10 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-1.5"><i data-lucide="tornado" class="w-4 h-4"></i>Typhoon</button>
+          <button data-mode="flood" class="mode-btn h-10 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-1.5"><i data-lucide="waves" class="w-4 h-4"></i>Flood zone</button>
+        </div>
+
+        <!-- Typhoon controls -->
+        <div id="typhoonControls" class="space-y-4">
+          <div>
+            <label for="centreSelect" class="block text-xs font-medium text-slate-700 mb-1.5">Storm centre</label>
+            <select id="centreSelect" class="w-full h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm">
+              <option value="track">Follow forecast track</option>
+              <option value="George Town">George Town, Penang</option>
+              <option value="Alor Setar">Alor Setar, Kedah</option>
+              <option value="Ipoh">Ipoh, Perak</option>
+              <option value="Kuala Lumpur">Kuala Lumpur</option>
+              <option value="Kota Bharu">Kota Bharu, Kelantan</option>
+              <option value="Johor Bahru">Johor Bahru, Johor</option>
+              <option value="Singapore">Singapore</option>
+              <option value="custom">Custom point (click map)</option>
+            </select>
+            <p class="mt-1.5 text-xs text-slate-600 tabular flex items-center gap-1"><i data-lucide="crosshair" class="w-3.5 h-3.5"></i><span id="centreCoords">5.42°N, 100.30°E</span> · click the map to move it</p>
+          </div>
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="radius" class="text-xs font-medium text-slate-700">Affected radius</label>
+              <output id="radiusOut" for="radius" class="text-sm font-semibold tabular bg-indigo-50 text-indigo-800 rounded-md px-2 py-0.5">100 km</output>
+            </div>
+            <input id="radius" type="range" min="10" max="300" step="5" value="100" class="w-full h-2">
+            <div class="flex justify-between text-[11px] text-slate-600 mt-1"><span>10 km</span><span>Numbers update as you drag</span><span>300 km</span></div>
+          </div>
+        </div>
+
+        <!-- Flood controls -->
+        <div id="floodControls" class="hidden">
+          <p class="text-xs font-medium text-slate-700 mb-1.5">Flood zone</p>
+          <div id="zoneList" class="space-y-1.5" role="radiogroup" aria-label="Flood zone"></div>
+        </div>
+
+        <div class="mt-4 pt-4 border-t border-slate-200">
+          <label for="threshold" class="block text-xs font-medium text-slate-700 mb-1.5">Warn me when one city's exposure passes</label>
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-slate-600">RM</span>
+            <input id="threshold" type="number" min="10" step="10" value="150" class="w-24 h-10 rounded-lg border border-slate-300 px-3 text-sm tabular">
+            <span class="text-sm text-slate-600">million</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Map canvas -->
+      <div id="mapWrap" class="relative h-[58vh] lg:h-auto lg:absolute lg:inset-0 bg-[#0B1220] overflow-hidden">
+        <svg id="map" class="absolute inset-0 w-full h-full" viewBox="0 0 1000 971" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Map of policies and the simulated event">
+          <rect x="-2000" y="-2000" width="5000" height="5000" fill="#0B1220"></rect>
+          <g id="graticule"></g>
+          <g id="land"></g>
+          <g id="zones"></g>
+          <path id="dotsBase" fill="#64748B" fill-opacity="0.55"></path>
+          <g id="stormUnder"></g>
+          <path id="dotsMod" fill="#FACC15"></path>
+          <path id="dotsHigh" fill="#FB923C"></path>
+          <path id="dotsSev" fill="#EF4444" stroke="#0B1220" stroke-width="0.4"></path>
+          <g id="cityLabels"></g>
+          <g id="stormOver"></g>
+        </svg>
+
+        <!-- Zoom controls -->
+        <div class="absolute top-4 right-4 z-10 flex flex-col rounded-xl overflow-hidden bg-white shadow-lg ring-1 ring-black/5">
+          <button id="zoomIn" class="w-11 h-11 grid place-items-center hover:bg-slate-100" aria-label="Zoom in"><i data-lucide="plus" class="w-5 h-5"></i></button>
+          <button id="zoomOut" class="w-11 h-11 grid place-items-center hover:bg-slate-100 border-t border-slate-200" aria-label="Zoom out"><i data-lucide="minus" class="w-5 h-5"></i></button>
+          <button id="zoomFit" class="w-11 h-11 grid place-items-center hover:bg-slate-100 border-t border-slate-200" aria-label="Centre on event"><i data-lucide="locate-fixed" class="w-5 h-5"></i></button>
+        </div>
+
+        <!-- Legend -->
+        <div class="absolute right-4 bottom-[104px] lg:bottom-[112px] z-10 rounded-xl bg-slate-900/90 text-slate-100 ring-1 ring-white/10 px-3 py-2.5 text-xs space-y-1.5">
+          <p class="font-semibold text-[11px] uppercase tracking-wide text-slate-300">Severity</p>
+          <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#EF4444] ring-1 ring-black/50"></span>Severe · inner 35%</p>
+          <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#FB923C]"></span>High · 35–70%</p>
+          <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-[#FACC15]"></span>Moderate · outer ring</p>
+          <p class="flex items-center gap-2"><span class="w-3 h-3 rounded-full bg-slate-500"></span>Not affected / filtered</p>
+          <p class="text-slate-400 pt-0.5">Dot size = insured value</p>
+        </div>
+
+        <!-- Forecast track scrubber -->
+        <div id="timeline" class="absolute left-4 right-4 bottom-4 lg:left-[352px] z-10 rounded-2xl bg-white shadow-xl ring-1 ring-black/5 px-4 py-3">
+          <div class="flex items-center gap-3">
+            <button id="btnPlay" class="w-11 h-11 shrink-0 grid place-items-center rounded-full bg-indigo-600 text-white hover:bg-indigo-700" aria-label="Play forecast track"><i data-lucide="play" class="w-5 h-5"></i></button>
+            <div class="flex-1 min-w-0">
+              <div class="flex items-center justify-between gap-2 mb-1">
+                <label for="trackHour" class="text-xs font-medium text-slate-700">Forecast track</label>
+                <p id="trackReadout" class="text-xs font-semibold tabular text-slate-900 truncate">T+18h · Tue 16 Dec, 06:00</p>
+              </div>
+              <input id="trackHour" type="range" min="0" max="48" step="1" value="18" class="w-full h-2" aria-describedby="trackReadout">
+              <div class="flex justify-between text-[11px] text-slate-600 tabular"><span>T+0</span><span>+12h</span><span>+24h</span><span>+36h</span><span>+48h</span></div>
+            </div>
+          </div>
+          <p id="trackDetached" class="hidden mt-1.5 text-xs text-amber-800 flex items-center gap-1"><i data-lucide="info" class="w-3.5 h-3.5"></i>Centre set by hand. Move the slider to snap back to the track.</p>
+        </div>
+
+        <p class="absolute left-4 lg:left-[352px] top-4 z-10 hidden lg:block text-[11px] text-slate-400 bg-slate-900/70 rounded-md px-2 py-1">Schematic basemap · grid lines every 1° (≈111 km)</p>
+      </div>
+    </section>
+
+    <!-- ===== Results panel ===== -->
+    <aside class="w-full lg:w-[460px] xl:w-[520px] shrink-0 bg-white border-l border-slate-200 flex flex-col min-h-0" aria-label="Results">
+      <div class="p-4 lg:p-5 border-b border-slate-200">
+        <div class="flex items-baseline justify-between mb-3">
+          <h2 class="text-base font-semibold">Exposure if it hits</h2>
+          <p class="text-xs text-slate-600 tabular">Portfolio: <span id="portfolioSize">5,000</span> policies · <span id="portfolioValue">RM 0</span></p>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="rounded-xl border border-slate-200 p-3">
+            <p class="text-xs font-medium text-slate-600 flex items-center gap-1.5"><i data-lucide="file-warning" class="w-4 h-4"></i>Policies affected</p>
+            <p id="kpiCount" class="text-2xl font-bold tabular mt-1">0</p>
+            <p id="kpiCountSub" class="text-xs text-slate-600 tabular">0% of policies</p>
+          </div>
+          <div class="rounded-xl border-2 border-indigo-600 bg-indigo-50/40 p-3">
+            <p class="text-xs font-medium text-indigo-900 flex items-center gap-1.5"><i data-lucide="banknote" class="w-4 h-4"></i>Money at risk</p>
+            <p id="kpiValue" class="text-2xl font-bold tabular mt-1 text-indigo-950">RM 0</p>
+            <p id="kpiValueSub" class="text-xs text-indigo-900 tabular">0% of insured value</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 p-3">
+            <p class="text-xs font-medium text-slate-600 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-[#EF4444]"></span>Severe band</p>
+            <p id="kpiSevere" class="text-2xl font-bold tabular mt-1">RM 0</p>
+            <p id="kpiSevereSub" class="text-xs text-slate-600 tabular">0 policies</p>
+          </div>
+          <div id="kpiCitiesCard" class="rounded-xl border border-slate-200 p-3">
+            <p class="text-xs font-medium text-slate-600 flex items-center gap-1.5"><i data-lucide="building-2" class="w-4 h-4"></i>Cities over limit</p>
+            <p id="kpiCities" class="text-2xl font-bold tabular mt-1">0</p>
+            <p id="kpiCitiesSub" class="text-xs text-slate-600 tabular">of 0 cities hit</p>
+          </div>
+        </div>
+
+        <!-- Filters -->
+        <div class="mt-4 flex flex-wrap items-center gap-2" aria-label="Filters">
+          <span class="text-xs font-medium text-slate-700 flex items-center gap-1"><i data-lucide="filter" class="w-3.5 h-3.5"></i>Filter</span>
+          <div class="flex gap-1" role="group" aria-label="Product type">
+            <button data-type="Home" class="type-chip h-9 px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1"><i data-lucide="home" class="w-3.5 h-3.5"></i>Home</button>
+            <button data-type="Shop" class="type-chip h-9 px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1"><i data-lucide="store" class="w-3.5 h-3.5"></i>Shop</button>
+            <button data-type="Car" class="type-chip h-9 px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1"><i data-lucide="car" class="w-3.5 h-3.5"></i>Car</button>
+          </div>
+          <label class="sr-only" for="countryFilter">Country</label>
+          <select id="countryFilter" class="h-9 rounded-full border border-slate-300 px-3 text-xs font-medium bg-white">
+            <option value="">All countries</option>
+            <option>Malaysia</option><option>Singapore</option><option>Thailand</option><option>Indonesia</option>
+          </select>
+          <label class="sr-only" for="minValue">Minimum insured value</label>
+          <select id="minValue" class="h-9 rounded-full border border-slate-300 px-3 text-xs font-medium bg-white">
+            <option value="0">Any value</option>
+            <option value="500000">≥ RM 500K</option>
+            <option value="1000000">≥ RM 1M</option>
+            <option value="2000000">≥ RM 2M</option>
+          </select>
+          <button id="clearFilters" class="hidden h-9 px-2 text-xs font-medium text-indigo-700 hover:underline">Clear</button>
+        </div>
+      </div>
+
+      <!-- Tabs -->
+      <div class="px-4 lg:px-5 border-b border-slate-200 flex gap-1 overflow-x-auto" role="tablist">
+        <button role="tab" data-tab="breakdown" class="tab h-11 px-3 text-sm font-medium border-b-2 whitespace-nowrap">Breakdown</button>
+        <button role="tab" data-tab="top" class="tab h-11 px-3 text-sm font-medium border-b-2 whitespace-nowrap">Top 10</button>
+        <button role="tab" data-tab="warn" class="tab h-11 px-3 text-sm font-medium border-b-2 whitespace-nowrap">Warn first <span id="warnBadge" class="ml-1 rounded-full bg-red-100 text-red-800 px-1.5 py-0.5 text-[11px] tabular">0</span></button>
+        <button role="tab" data-tab="api" class="tab h-11 px-3 text-sm font-medium border-b-2 whitespace-nowrap">API</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto scroll-thin p-4 lg:p-5" id="tabPanels">
+        <!-- Breakdown -->
+        <section data-panel="breakdown" role="tabpanel">
+          <div class="flex items-center justify-between mb-3">
+            <div class="inline-flex p-1 bg-slate-100 rounded-lg" role="group" aria-label="Group by">
+              <button data-group="city" class="group-btn h-8 px-3 rounded-md text-xs font-medium">City</button>
+              <button data-group="country" class="group-btn h-8 px-3 rounded-md text-xs font-medium">Country</button>
+              <button data-group="type" class="group-btn h-8 px-3 rounded-md text-xs font-medium">Product</button>
+            </div>
+            <p id="groupHint" class="text-xs text-slate-600">Bar = money at risk</p>
+          </div>
+          <ol id="bars" class="space-y-3"></ol>
+        </section>
+
+        <!-- Top 10 -->
+        <section data-panel="top" role="tabpanel" class="hidden">
+          <p class="text-xs text-slate-600 mb-2">Biggest insured values inside the event. Select a row for details.</p>
+          <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="w-full text-sm">
+              <thead class="bg-slate-50 text-xs text-slate-600">
+                <tr>
+                  <th scope="col" class="text-left font-medium px-3 py-2 w-8">#</th>
+                  <th scope="col" class="text-left font-medium px-3 py-2">Policy</th>
+                  <th scope="col" class="text-left font-medium px-3 py-2">City</th>
+                  <th scope="col" class="text-left font-medium px-3 py-2">Type</th>
+                  <th scope="col" class="text-right font-medium px-3 py-2">Insured</th>
+                </tr>
+              </thead>
+              <tbody id="topRows" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Warn list -->
+        <section data-panel="warn" role="tabpanel" class="hidden">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <p class="text-xs text-slate-600"><span id="warnSummary" class="font-semibold text-slate-900">0</span> customers, ordered by severity, then distance to centre.</p>
+            <button id="btnExport" class="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"><i data-lucide="download" class="w-3.5 h-3.5"></i>CSV</button>
+          </div>
+          <div class="mb-3 h-2 rounded-full bg-slate-100 overflow-hidden"><div id="notifiedBar" class="h-full bg-emerald-600" style="width:0%"></div></div>
+          <p id="notifiedText" class="text-xs text-slate-600 mb-3 tabular">0 marked as warned</p>
+          <ul id="warnRows" class="divide-y divide-slate-100 rounded-xl border border-slate-200"></ul>
+          <p id="warnMore" class="text-xs text-slate-600 mt-2"></p>
+        </section>
+
+        <!-- API -->
+        <section data-panel="api" role="tabpanel" class="hidden">
+          <p class="text-xs text-slate-600 mb-2">The same calculation the dashboard runs, as a request and response. Bounding-box pre-filter, then exact distance; aggregates in one pass.</p>
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">POST /api/v1/exposure</p>
+          <pre id="apiReq" class="text-xs bg-slate-900 text-slate-100 rounded-xl p-3 overflow-x-auto mb-3"></pre>
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mb-1">200 OK</p>
+          <pre id="apiRes" class="text-xs bg-slate-900 text-emerald-200 rounded-xl p-3 overflow-x-auto max-h-[420px] scroll-thin"></pre>
+        </section>
+
+        <div id="emptyState" class="hidden text-center py-10">
+          <span class="inline-grid place-items-center w-12 h-12 rounded-full bg-emerald-50 text-emerald-700 mb-3"><i data-lucide="shield-check" class="w-6 h-6"></i></span>
+          <p class="font-semibold">No policies in this event</p>
+          <p class="text-sm text-slate-600 mt-1">Move the centre, widen the radius or clear filters.</p>
+        </div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<!-- ===== Policy detail drawer ===== -->
+<div id="drawerScrim" class="fixed inset-0 bg-slate-900/40 z-40 hidden fade opacity-0"></div>
+<aside id="drawer" class="drawer fixed top-0 right-0 h-full w-full sm:w-[400px] bg-white z-50 shadow-2xl translate-x-full flex flex-col" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" aria-hidden="true">
+  <div class="flex items-center justify-between p-5 border-b border-slate-200">
+    <div>
+      <p class="text-xs text-slate-600">Policy</p>
+      <h3 id="drawerTitle" class="text-lg font-semibold tabular">POL-00000</h3>
+    </div>
+    <button id="drawerClose" class="w-11 h-11 grid place-items-center rounded-lg hover:bg-slate-100" aria-label="Close details"><i data-lucide="x" class="w-5 h-5"></i></button>
+  </div>
+  <div id="drawerBody" class="p-5 overflow-y-auto flex-1"></div>
+  <div class="p-5 border-t border-slate-200 flex gap-2">
+    <button id="drawerWarn" class="flex-1 h-11 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 inline-flex items-center justify-center gap-2"><i data-lucide="bell-ring" class="w-4 h-4"></i>Mark as warned</button>
+    <button id="drawerLocate" class="h-11 px-4 rounded-lg border border-slate-300 text-sm font-medium hover:bg-slate-50 inline-flex items-center gap-2"><i data-lucide="map-pin" class="w-4 h-4"></i>Show</button>
+  </div>
+</aside>
+
+<script>
+/* =========================================================
+   1. Seed data: a fake portfolio of 5,000 policies (deterministic)
+   ========================================================= */
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+const rnd = mulberry32(20261215);
+const gauss = () => { let u=0,v=0; while(!u)u=rnd(); while(!v)v=rnd(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*v); };
+
+// [name, country, lat, lng, weight, spread°]
+const CITIES = [
+  ['George Town','Malaysia',5.41,100.31,9,.04],['Butterworth','Malaysia',5.40,100.42,4,.04],
+  ['Alor Setar','Malaysia',6.12,100.37,4,.06],['Sungai Petani','Malaysia',5.65,100.49,4,.05],
+  ['Taiping','Malaysia',4.85,100.74,2,.04],['Ipoh','Malaysia',4.60,101.08,6,.06],
+  ['Kuala Lumpur','Malaysia',3.14,101.69,18,.08],['Shah Alam','Malaysia',3.07,101.52,6,.05],
+  ['Klang','Malaysia',3.04,101.45,5,.04],['Seremban','Malaysia',2.73,101.94,4,.05],
+  ['Melaka','Malaysia',2.21,102.25,4,.05],['Johor Bahru','Malaysia',1.52,103.74,7,.06],
+  ['Kuantan','Malaysia',3.82,103.30,3,.05],['Kuala Terengganu','Malaysia',5.31,103.11,2,.04],
+  ['Kota Bharu','Malaysia',6.11,102.24,3,.05],['Singapore','Singapore',1.35,103.82,10,.045],
+  ['Hat Yai','Thailand',7.01,100.47,4,.05],['Medan','Indonesia',3.59,98.67,5,.06]
+];
+const FIRST=['Aisyah','Ahmad','Mei Ling','Rajesh','Nurul','Wei Jie','Siti','Kumar','Farah','Jason','Priya','Hafiz','Li Na','Daniel','Zainab','Arjun','Hui Min','Iskandar','Chloe','Somchai','Putri','Budi','Amir','Kavitha'];
+const LAST=['Rahman','Tan','Lim','Nair','Ismail','Wong','Abdullah','Raj','Lee','Yusof','Chong','Krishnan','Hassan','Ng','Siregar','Saelim','Ong','Mohamad'];
+const TOTAL_W = CITIES.reduce((s,c)=>s+c[4],0);
+
+const POLICIES = [];
+for (let i=0;i<5000;i++){
+  let r=rnd()*TOTAL_W, c=CITIES[0];
+  for (const city of CITIES){ r-=city[4]; if(r<=0){c=city;break;} }
+  const t=rnd(), type = t<.55?'Home':t<.80?'Shop':'Car';
+  const k=rnd()*rnd();
+  const value = Math.round((type==='Home'?150000+k*2400000 : type==='Shop'?250000+k*3200000 : 35000+k*365000)/1000)*1000;
+  const lat=c[2]+gauss()*c[5], lng=c[3]+gauss()*c[5];
+  POLICIES.push({ id:'POL-'+String(i+1).padStart(5,'0'), customer:FIRST[Math.floor(rnd()*FIRST.length)]+' '+LAST[Math.floor(rnd()*LAST.length)],
+    city:c[0], country:c[1], type, value, lat, lng });
+}
+const PORTFOLIO_VALUE = POLICIES.reduce((s,p)=>s+p.value,0);
+
+/* Forecast track: one fix every 6 hours (lat, lng) */
+const TRACK = [[6.45,98.55],[6.05,99.15],[5.72,99.78],[5.42,100.30],[5.08,100.82],[4.70,101.33],[4.30,101.85],[3.90,102.38],[3.50,102.92]];
+const TRACK_START = new Date('2026-12-15T12:00:00+08:00');
+
+/* Flood zones (schematic river basins) */
+const ZONES = [
+  { id:'klang', name:'Klang Valley basin', sub:'Kuala Lumpur · Shah Alam · Klang', poly:[[3.32,101.38],[3.30,101.62],[3.24,101.82],[3.06,101.80],[2.96,101.62],[2.97,101.36]] },
+  { id:'muda',  name:'Sungai Muda basin',  sub:'Sungai Petani · Butterworth', poly:[[5.82,100.34],[5.80,100.62],[5.66,100.78],[5.42,100.66],[5.36,100.40],[5.55,100.33]] },
+  { id:'kelantan', name:'Kelantan river basin', sub:'Kota Bharu', poly:[[6.26,102.06],[6.24,102.36],[6.02,102.42],[5.78,102.28],[5.80,102.08],[6.05,102.02]] },
+  { id:'johor', name:'Johor–Singapore lowlands', sub:'Johor Bahru · north Singapore', poly:[[1.62,103.58],[1.64,103.90],[1.46,103.98],[1.36,103.86],[1.38,103.62]] }
+];
+ZONES.forEach(z=>{ z.c=[z.poly.reduce((s,p)=>s+p[0],0)/z.poly.length, z.poly.reduce((s,p)=>s+p[1],0)/z.poly.length];
+  z.reach=Math.max(...z.poly.map(p=>hav(z.c[0],z.c[1],p[0],p[1]))); });
+
+/* =========================================================
+   2. Geometry + the exposure "API"
+   ========================================================= */
+function hav(a,b,c,d){const R=6371,r=Math.PI/180,dl=(c-a)*r,dg=(d-b)*r;const x=Math.sin(dl/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(dg/2)**2;return 2*R*Math.asin(Math.sqrt(x));}
+function inPoly(lat,lng,poly){let ins=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){const [yi,xi]=poly[i],[yj,xj]=poly[j];if(((yi>lat)!==(yj>lat))&&(lng<(xj-xi)*(lat-yi)/(yj-yi)+xi))ins=!ins;}return ins;}
+const BANDS=['Severe','High','Moderate'];
+
+/** POST /api/v1/exposure — returns affected policies and totals for an event. */
+function exposureApi(req){
+  const t0 = performance.now();
+  const ev = req.event, f = req.filters||{};
+  const hits = []; let candidates = 0;
+  if (ev.type==='typhoon'){
+    const dLat = ev.radiusKm/111, dLng = dLat/Math.cos(ev.lat*Math.PI/180);
+    for (const p of POLICIES){
+      if (Math.abs(p.lat-ev.lat)>dLat || Math.abs(p.lng-ev.lng)>dLng) continue; // cheap box test first
+      candidates++;
+      const d = hav(ev.lat,ev.lng,p.lat,p.lng);
+      if (d<=ev.radiusKm){ const k=d/ev.radiusKm; hits.push({p,d,band:k<=.35?0:k<=.7?1:2}); }
+    }
+  } else {
+    const z = ZONES.find(z=>z.id===ev.zoneId);
+    const lats=z.poly.map(p=>p[0]), lngs=z.poly.map(p=>p[1]);
+    const box=[Math.min(...lats),Math.max(...lats),Math.min(...lngs),Math.max(...lngs)];
+    for (const p of POLICIES){
+      if (p.lat<box[0]||p.lat>box[1]||p.lng<box[2]||p.lng>box[3]) continue;
+      candidates++;
+      if (inPoly(p.lat,p.lng,z.poly)){ const d=hav(z.c[0],z.c[1],p.lat,p.lng), k=d/z.reach; hits.push({p,d,band:k<=.35?0:k<=.7?1:2}); }
+    }
+  }
+  const types=f.types||[];
+  const rows = hits.filter(h => (!types.length||types.includes(h.p.type)) && (!f.country||h.p.country===f.country) && h.p.value>=(f.minValue||0));
+  const agg = k => { const m={}; for(const h of rows){const key=h.p[k]; (m[key] ||= {key,count:0,value:0}); m[key].count++; m[key].value+=h.p.value;} return Object.values(m).sort((a,b)=>b.value-a.value); };
+  const total = rows.reduce((s,h)=>s+h.p.value,0);
+  const severe = rows.filter(h=>h.band===0);
+  const byCity = agg('city');
+  const limit = (req.cityLimitRM||Infinity);
+  return {
+    event: ev,
+    totals: { affectedPolicies: rows.length, moneyAtRiskRM: total, shareOfPolicies: rows.length/POLICIES.length, shareOfValue: total/PORTFOLIO_VALUE,
+              severePolicies: severe.length, severeRM: severe.reduce((s,h)=>s+h.p.value,0) },
+    byCountry: agg('country'), byProduct: agg('type'), byCity,
+    cityAlerts: byCity.filter(c=>c.value>limit),
+    top10: [...rows].sort((a,b)=>b.p.value-a.p.value).slice(0,10),
+    warnList: [...rows].sort((a,b)=>a.band-b.band || a.d-b.d || b.p.value-a.p.value),
+    rows,
+    meta: { scanned: POLICIES.length, candidates, ms: performance.now()-t0 }
+  };
+}
+
+/* =========================================================
+   3. UI state + helpers
+   ========================================================= */
+const S0 = { mode:'typhoon', hour:18, centre:null, preset:'track', radius:100, zoneId:'klang', limitM:150,
+             types:[], country:'', minValue:0, tab:'breakdown', group:'city', zoom:1.3, notified:new Set(), playing:false };
+let S = structuredClone({...S0, notified:undefined}); S.notified = new Set();
+let R = null;  // last API result
+const $ = id => document.getElementById(id);
+const nf = new Intl.NumberFormat('en-MY');
+const rm = v => v>=1e9 ? 'RM '+(v/1e9).toFixed(2)+'B' : v>=1e6 ? 'RM '+(v/1e6).toFixed(1)+'M' : v>=1e3 ? 'RM '+Math.round(v/1e3)+'K' : 'RM '+v;
+const pct = v => (v*100).toFixed(v<.1?1:0)+'%';
+const esc = s => String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SCALE = 142.857; // px per degree
+const proj = (lat,lng) => [(lng-98)*SCALE, (7.6-lat)*SCALE];
+const sevClass = ['bg-red-100 text-red-800','bg-orange-100 text-orange-800','bg-yellow-100 text-yellow-900'];
+
+function trackAt(h){ const i=Math.min(Math.floor(h/6),7), f=(h-i*6)/6, a=TRACK[i], b=TRACK[i+1]; return [a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f]; }
+function centre(){ if(S.preset==='track') return trackAt(S.hour); if(S.preset==='custom') return S.centre; const c=CITIES.find(c=>c[0]===S.preset); return [c[2],c[3]]; }
+function hourLabel(h){ const d=new Date(TRACK_START.getTime()+h*3600e3); return 'T+'+h+'h · '+d.toLocaleString('en-GB',{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kuala_Lumpur'}); }
+
+/* =========================================================
+   4. Static map layers
+   ========================================================= */
+const LAND = [
+  [[8.2,99.1],[7.6,99.35],[7.0,99.7],[6.5,100.05],[6.4,100.15],[6.0,100.3],[5.6,100.38],[5.3,100.42],[5.0,100.42],[4.6,100.6],[4.2,100.66],[3.9,100.8],[3.4,101.25],[3.0,101.36],[2.6,101.75],[2.3,102.05],[2.05,102.55],[1.75,103.0],[1.4,103.45],[1.3,103.6],[1.38,104.0],[1.45,104.25],[1.8,104.15],[2.3,103.95],[2.8,103.5],[3.3,103.45],[3.8,103.37],[4.3,103.45],[4.8,103.42],[5.3,103.17],[5.8,102.6],[6.15,102.3],[6.4,101.9],[6.85,101.5],[7.2,100.8],[7.6,100.45],[8.2,100.2]],
+  [[5.48,100.18],[5.49,100.31],[5.41,100.35],[5.27,100.31],[5.29,100.19]],
+  [[1.46,103.64],[1.45,104.0],[1.30,104.03],[1.24,103.70]],
+  [[5.6,96.0],[5.4,97.3],[4.9,97.6],[4.4,98.2],[3.95,98.75],[3.6,99.05],[3.25,99.4],[2.9,99.75],[2.4,100.15],[2.05,100.55],[1.7,101.3],[1.5,102.1],[1.15,102.6],[0.9,103.1],[0.5,103.4],[0.3,96.0]]
+];
+const ptsStr = poly => poly.map(([a,b])=>proj(a,b).map(n=>n.toFixed(1)).join(',')).join(' ');
+function drawStatic(){
+  let g=''; for(let lng=98;lng<=105;lng++){const x=(lng-98)*SCALE; g+=`<line x1="${x}" y1="-50" x2="${x}" y2="1020" stroke="#1E293B" stroke-width="0.8"/><text x="${x+4}" y="964" fill="#475569" font-size="10">${lng}°E</text>`;}
+  for(let lat=1;lat<=7;lat++){const y=(7.6-lat)*SCALE; g+=`<line x1="-50" y1="${y}" x2="1050" y2="${y}" stroke="#1E293B" stroke-width="0.8"/><text x="4" y="${y-4}" fill="#475569" font-size="10">${lat}°N</text>`;}
+  $('graticule').innerHTML=g;
+  $('land').innerHTML = LAND.map(p=>`<polygon points="${ptsStr(p)}" fill="#1B2638" stroke="#334155" stroke-width="1"/>`).join('');
+  const labelled=['George Town','Alor Setar','Ipoh','Kuala Lumpur','Melaka','Johor Bahru','Kuantan','Kota Bharu','Singapore','Hat Yai','Medan','Kuala Terengganu','Seremban'];
+  $('cityLabels').innerHTML = CITIES.filter(c=>labelled.includes(c[0])).map(c=>{const [x,y]=proj(c[2],c[3]);const right=!['Singapore','Johor Bahru','Kuantan','Kuala Terengganu'].includes(c[0]);
+    return `<text x="${x+(right?9:-9)}" y="${y-8}" text-anchor="${right?'start':'end'}" fill="#E2E8F0" font-size="12" font-weight="600" paint-order="stroke" stroke="#0B1220" stroke-width="3">${c[0]}</text>`;}).join('');
+}
+
+/* =========================================================
+   5. Render
+   ========================================================= */
+function circlePath(x,y,r){return `M${(x-r).toFixed(1)},${y.toFixed(1)}a${r},${r} 0 1,0 ${2*r},0a${r},${r} 0 1,0 ${-2*r},0`;}
+function render(){
+  const c = centre();
+  const req = { event: S.mode==='typhoon' ? {type:'typhoon',lat:+c[0].toFixed(3),lng:+c[1].toFixed(3),radiusKm:S.radius} : {type:'flood',zoneId:S.zoneId},
+                filters: {types:S.types,country:S.country,minValue:S.minValue}, cityLimitRM: S.limitM*1e6 };
+  R = exposureApi(req);
+  renderMap(c); renderKpis(); renderPanels(req);
+  // header
+  const zone = ZONES.find(z=>z.id===S.zoneId);
+  $('scenarioLabel').textContent = S.mode==='typhoon'
+    ? `Typhoon · ${S.preset==='track'?hourLabel(S.hour).split(' · ')[0]+' on forecast track':S.preset==='custom'?'custom centre':S.preset} · ${S.radius} km radius`
+    : `Flood · ${zone.name}`;
+  $('apiStatus').querySelector('span').textContent = `${R.meta.ms<1?R.meta.ms.toFixed(2):R.meta.ms.toFixed(1)} ms · ${nf.format(R.meta.scanned)} scanned`;
+}
+
+function renderMap(c){
+  const affected = new Map(R.rows.map(h=>[h.p,h.band]));
+  const z = S.zoom, k = 1/Math.sqrt(z);
+  let base='', paths=['','',''];
+  for (const p of POLICIES){
+    const [x,y]=proj(p.lat,p.lng); const b=affected.get(p);
+    if (b===undefined) base+=circlePath(x,y,1.1*k);
+    else paths[b]+=circlePath(x,y,(1.6+Math.sqrt(p.value/3.5e6)*3.6)*k);
+  }
+  $('dotsBase').setAttribute('d',base); $('dotsSev').setAttribute('d',paths[0]); $('dotsHigh').setAttribute('d',paths[1]); $('dotsMod').setAttribute('d',paths[2]);
+
+  let under='', over='';
+  if (S.mode==='typhoon'){
+    const [cx,cy]=proj(c[0],c[1]); const r=S.radius/111*SCALE;
+    under += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="#6366F1" fill-opacity="0.14" stroke="#A5B4FC" stroke-width="${2*k}"/>`;
+    under += `<circle cx="${cx}" cy="${cy}" r="${r*.7}" fill="none" stroke="#A5B4FC" stroke-opacity=".55" stroke-dasharray="${5*k} ${5*k}" stroke-width="${1.2*k}"/>`;
+    under += `<circle cx="${cx}" cy="${cy}" r="${r*.35}" fill="#EF4444" fill-opacity="0.10" stroke="#FCA5A5" stroke-opacity=".7" stroke-dasharray="${5*k} ${5*k}" stroke-width="${1.2*k}"/>`;
+    // forecast track
+    const tp = TRACK.map(t=>proj(t[0],t[1]));
+    over += `<polyline points="${tp.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#E2E8F0" stroke-opacity=".7" stroke-width="${1.6*k}" stroke-dasharray="${6*k} ${4*k}"/>`;
+    tp.forEach((p,i)=>{ over += `<circle cx="${p[0]}" cy="${p[1]}" r="${3*k}" fill="#0B1220" stroke="#E2E8F0" stroke-width="${1.4*k}"/>`;
+      if(i%2===0) over += `<text x="${p[0]}" y="${p[1]+16*k}" text-anchor="middle" fill="#CBD5E1" font-size="${10*k}" paint-order="stroke" stroke="#0B1220" stroke-width="${3*k}">+${i*6}h</text>`; });
+    // centre marker
+    over += `<g transform="translate(${cx},${cy}) scale(${k})"><circle r="13" fill="#4F46E5" stroke="#fff" stroke-width="2.5"/><path d="M-6,0a6,6 0 1,1 6,6M6,0a6,6 0 1,1-6,-6" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></g>`;
+    over += `<text x="${cx}" y="${cy-r-8*k}" text-anchor="middle" fill="#E0E7FF" font-size="${12*k}" font-weight="600" paint-order="stroke" stroke="#0B1220" stroke-width="${3*k}">${S.radius} km radius</text>`;
+    $('zones').innerHTML='';
+  } else {
+    $('zones').innerHTML = ZONES.map(zn=>`<polygon points="${ptsStr(zn.poly)}" fill="${zn.id===S.zoneId?'#38BDF8':'#64748B'}" fill-opacity="${zn.id===S.zoneId?.28:.12}" stroke="${zn.id===S.zoneId?'#7DD3FC':'#64748B'}" stroke-width="${(zn.id===S.zoneId?2:1)*k}" stroke-dasharray="${zn.id===S.zoneId?'':4*k+' '+4*k}"/>`).join('');
+    const zn = ZONES.find(z=>z.id===S.zoneId); const [x,y]=proj(zn.c[0],zn.c[1]);
+    over += `<text x="${x}" y="${y}" text-anchor="middle" fill="#E0F2FE" font-size="${12*k}" font-weight="600" paint-order="stroke" stroke="#0B1220" stroke-width="${3*k}">${esc(zn.name)}</text>`;
+  }
+  $('stormUnder').innerHTML=under; $('stormOver').innerHTML=over;
+  setViewBox(c);
+}
+
+function focusPoint(){ if(S.mode==='typhoon') return centre(); return ZONES.find(z=>z.id===S.zoneId).c; }
+function setViewBox(c){
+  const z=S.zoom, w=1000/z, h=971/z; const [fx,fy]=proj(...(S.focus||focusPoint()));
+  const x = fx - w*(window.innerWidth>=1024?0.62:0.5), y = fy - h*0.5;
+  $('map').setAttribute('viewBox',`${x.toFixed(1)} ${y.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`);
+}
+
+function renderKpis(){
+  const t=R.totals;
+  $('portfolioSize').textContent = nf.format(POLICIES.length);
+  $('portfolioValue').textContent = rm(PORTFOLIO_VALUE)+' insured';
+  $('kpiCount').textContent = nf.format(t.affectedPolicies);
+  $('kpiCountSub').textContent = pct(t.shareOfPolicies)+' of policies';
+  $('kpiValue').textContent = rm(t.moneyAtRiskRM);
+  $('kpiValueSub').textContent = pct(t.shareOfValue)+' of insured value';
+  $('kpiSevere').textContent = rm(t.severeRM);
+  $('kpiSevereSub').textContent = nf.format(t.severePolicies)+' policies in the inner zone';
+  const over=R.cityAlerts.length;
+  $('kpiCities').textContent = over;
+  $('kpiCities').className = 'text-2xl font-bold tabular mt-1 '+(over?'text-red-700':'');
+  $('kpiCitiesCard').className = 'rounded-xl p-3 '+(over?'border-2 border-red-600 bg-red-50':'border border-slate-200');
+  $('kpiCitiesSub').textContent = `of ${R.byCity.length} cities hit · limit RM ${S.limitM}M`;
+  const banner=$('thresholdBanner');
+  if (over){ banner.classList.remove('hidden'); banner.classList.add('flex');
+    $('thresholdText').innerHTML = `<strong>Exposure limit passed in ${over} ${over>1?'cities':'city'}:</strong> ` + R.cityAlerts.slice(0,3).map(c=>`${esc(c.key)} ${rm(c.value)}`).join(' · ') + ` (limit RM ${S.limitM}M per city)`;
+  } else { banner.classList.add('hidden'); banner.classList.remove('flex'); }
+  $('warnBadge').textContent = nf.format(R.warnList.length);
+}
+
+function renderPanels(req){
+  const empty = R.rows.length===0;
+  $('emptyState').classList.toggle('hidden', !empty || S.tab==='api');
+  document.querySelectorAll('[data-panel]').forEach(p=>p.classList.toggle('hidden', p.dataset.panel!==S.tab || (empty && S.tab!=='api')));
+  // Breakdown
+  const list = S.group==='city'?R.byCity:S.group==='country'?R.byCountry:R.byProduct;
+  const max = Math.max(1,...list.map(r=>r.value), S.group==='city'?S.limitM*1e6:0);
+  const limitPos = S.limitM*1e6/max*100;
+  $('groupHint').textContent = S.group==='city' ? 'Red line = city limit' : 'Bar = money at risk';
+  $('bars').innerHTML = list.map(r=>{ const overL = S.group==='city' && r.value>S.limitM*1e6;
+    return `<li><div class="flex items-baseline justify-between text-sm mb-1"><span class="font-medium ${overL?'text-red-700':''}">${overL?'⚠︎ ':''}${esc(r.key)}</span><span class="tabular text-slate-700"><span class="font-semibold text-slate-900">${rm(r.value)}</span> · ${pct(r.value/R.totals.moneyAtRiskRM)} · ${nf.format(r.count)} pol.</span></div>
+      <div class="relative h-3 rounded-full bg-slate-100"><div class="h-full rounded-full ${overL?'bg-red-600':'bg-indigo-600'}" style="width:${(r.value/max*100).toFixed(1)}%"></div>
+      ${S.group==='city'?`<div class="absolute -top-1 -bottom-1 w-0.5 bg-red-700" style="left:${limitPos.toFixed(1)}%" title="Limit"></div>`:''}</div></li>`; }).join('');
+  // Top 10
+  $('topRows').innerHTML = R.top10.map((h,i)=>`<tr tabindex="0" data-id="${h.p.id}" class="cursor-pointer hover:bg-indigo-50 focus:bg-indigo-50">
+    <td class="px-3 py-2.5 text-slate-600 tabular">${i+1}</td>
+    <td class="px-3 py-2.5"><p class="font-medium tabular">${h.p.id}</p><span class="inline-block mt-0.5 rounded px-1.5 text-[11px] font-medium ${sevClass[h.band]}">${BANDS[h.band]}</span></td>
+    <td class="px-3 py-2.5">${esc(h.p.city)}<p class="text-xs text-slate-600">${h.p.country}</p></td>
+    <td class="px-3 py-2.5">${h.p.type}</td>
+    <td class="px-3 py-2.5 text-right font-semibold tabular">${rm(h.p.value)}</td></tr>`).join('');
+  // Warn list
+  const shown = R.warnList.slice(0,40);
+  const notifiedHere = R.warnList.filter(h=>S.notified.has(h.p.id)).length;
+  $('warnSummary').textContent = nf.format(R.warnList.length);
+  $('notifiedBar').style.width = (R.warnList.length? notifiedHere/R.warnList.length*100:0)+'%';
+  $('notifiedText').textContent = `${nf.format(notifiedHere)} of ${nf.format(R.warnList.length)} marked as warned`;
+  $('warnRows').innerHTML = shown.map(h=>{const done=S.notified.has(h.p.id); return `<li class="flex items-center gap-3 px-3 py-2.5 ${done?'bg-emerald-50/60':''}">
+      <input type="checkbox" class="warn-cb w-5 h-5 accent-emerald-600" data-id="${h.p.id}" ${done?'checked':''} aria-label="Mark ${esc(h.p.customer)} as warned">
+      <button class="flex-1 min-w-0 text-left" data-open="${h.p.id}"><p class="text-sm font-medium truncate ${done?'line-through text-slate-500':''}">${esc(h.p.customer)}</p>
+        <p class="text-xs text-slate-600 tabular truncate">${h.p.id} · ${esc(h.p.city)} · ${h.d.toFixed(0)} km from ${S.mode==='typhoon'?'centre':'zone centre'}</p></button>
+      <div class="text-right shrink-0"><span class="inline-block rounded px-1.5 text-[11px] font-medium ${sevClass[h.band]}">${BANDS[h.band]}</span><p class="text-xs font-semibold tabular mt-0.5">${rm(h.p.value)}</p></div></li>`;}).join('');
+  $('warnMore').textContent = R.warnList.length>40 ? `Showing the first 40. Export CSV for all ${nf.format(R.warnList.length)}.` : '';
+  // API
+  $('apiReq').textContent = JSON.stringify(req,null,2);
+  const slim = { totals:{...R.totals, shareOfPolicies:+R.totals.shareOfPolicies.toFixed(4), shareOfValue:+R.totals.shareOfValue.toFixed(4)},
+    byCountry:R.byCountry, byProduct:R.byProduct, byCity:R.byCity.slice(0,5).concat(R.byCity.length>5?[{'…':`${R.byCity.length-5} more`}]:[]),
+    cityAlerts:R.cityAlerts.map(c=>c.key), top10:R.top10.slice(0,3).map(h=>({id:h.p.id,city:h.p.city,valueRM:h.p.value,band:BANDS[h.band]})).concat([{'…':'7 more'}]),
+    meta:{...R.meta, ms:+R.meta.ms.toFixed(2)} };
+  $('apiRes').textContent = JSON.stringify(slim,null,2);
+  styleControls();
+}
+
+function styleControls(){
+  document.querySelectorAll('.mode-btn').forEach(b=>{const on=b.dataset.mode===S.mode; b.setAttribute('aria-pressed',on); b.className='mode-btn h-10 rounded-lg text-sm font-medium inline-flex items-center justify-center gap-1.5 '+(on?'bg-white shadow text-indigo-800':'text-slate-700 hover:text-slate-900');});
+  $('typhoonControls').classList.toggle('hidden',S.mode!=='typhoon');
+  $('floodControls').classList.toggle('hidden',S.mode!=='flood');
+  $('timeline').classList.toggle('hidden',S.mode!=='typhoon');
+  $('map').classList.toggle('flood',S.mode!=='typhoon');
+  $('radiusOut').textContent = S.radius+' km';
+  const c=centre(); $('centreCoords').textContent = `${c[0].toFixed(2)}°N, ${c[1].toFixed(2)}°E`;
+  $('trackReadout').textContent = hourLabel(S.hour);
+  $('trackDetached').classList.toggle('hidden', S.preset==='track');
+  $('centreSelect').value = S.preset;
+  document.querySelectorAll('.type-chip').forEach(b=>{const on=S.types.includes(b.dataset.type); b.setAttribute('aria-pressed',on); b.className='type-chip h-9 px-3 rounded-full text-xs font-medium border inline-flex items-center gap-1 '+(on?'bg-indigo-600 border-indigo-600 text-white':'border-slate-300 text-slate-700 hover:bg-slate-50');});
+  $('clearFilters').classList.toggle('hidden', !(S.types.length||S.country||S.minValue));
+  document.querySelectorAll('.tab').forEach(b=>{const on=b.dataset.tab===S.tab; b.setAttribute('aria-selected',on); b.className='tab h-11 px-3 text-sm font-medium border-b-2 whitespace-nowrap '+(on?'border-indigo-600 text-indigo-800':'border-transparent text-slate-600 hover:text-slate-900');});
+  document.querySelectorAll('.group-btn').forEach(b=>{const on=b.dataset.group===S.group; b.className='group-btn h-8 px-3 rounded-md text-xs font-medium '+(on?'bg-white shadow text-indigo-800':'text-slate-700');});
+  $('zoneList').innerHTML = ZONES.map(z=>`<button role="radio" aria-checked="${z.id===S.zoneId}" data-zone="${z.id}" class="w-full text-left rounded-lg border px-3 py-2 ${z.id===S.zoneId?'border-sky-600 bg-sky-50':'border-slate-200 hover:bg-slate-50'}"><p class="text-sm font-medium">${z.name}</p><p class="text-xs text-slate-600">${z.sub}</p></button>`).join('');
+}
+
+/* =========================================================
+   6. Drawer
+   ========================================================= */
+let drawerId=null, lastFocus=null;
+function openDrawer(id){
+  const p=POLICIES.find(p=>p.id===id), h=R.rows.find(h=>h.p.id===id); if(!p) return;
+  drawerId=id; lastFocus=document.activeElement;
+  $('drawerTitle').textContent=p.id;
+  const row=(k,v)=>`<div class="flex justify-between gap-4 py-2.5 border-b border-slate-100"><dt class="text-sm text-slate-600">${k}</dt><dd class="text-sm font-medium text-right tabular">${v}</dd></div>`;
+  $('drawerBody').innerHTML = (h?`<span class="inline-block rounded-md px-2 py-1 text-xs font-semibold ${sevClass[h.band]} mb-4">${BANDS[h.band]} severity</span>`:'') + `<dl>
+    ${row('Customer',esc(p.customer))}${row('Product',p.type)}${row('Insured value',rm(p.value)+` <span class="text-slate-500 font-normal">(${nf.format(p.value)})</span>`)}
+    ${row('City',esc(p.city))}${row('Country',p.country)}${row('Location',p.lat.toFixed(4)+', '+p.lng.toFixed(4))}
+    ${h?row('Distance',h.d.toFixed(1)+' km from '+(S.mode==='typhoon'?'storm centre':'zone centre')):''}
+    ${row('Share of event exposure',h?pct(p.value/R.totals.moneyAtRiskRM):'–')}
+    ${row('Warned',S.notified.has(p.id)?'Yes':'Not yet')}</dl>`;
+  $('drawerWarn').querySelector('span')?.remove();
+  $('drawerWarn').lastChild.textContent = S.notified.has(p.id)?'Undo warned':'Mark as warned';
+  $('drawer').classList.remove('translate-x-full'); $('drawer').setAttribute('aria-hidden','false');
+  $('drawerScrim').classList.remove('hidden'); requestAnimationFrame(()=>$('drawerScrim').classList.remove('opacity-0'));
+  $('drawerClose').focus();
+}
+function closeDrawer(){ $('drawer').classList.add('translate-x-full'); $('drawer').setAttribute('aria-hidden','true'); $('drawerScrim').classList.add('opacity-0'); setTimeout(()=>$('drawerScrim').classList.add('hidden'),200); drawerId=null; lastFocus?.focus(); }
+
+/* =========================================================
+   7. Events
+   ========================================================= */
+let raf=0; const update=()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(render); };
+document.querySelectorAll('.mode-btn').forEach(b=>b.onclick=()=>{S.mode=b.dataset.mode; S.focus=null; stopPlay(); update();});
+$('centreSelect').onchange=e=>{ const v=e.target.value; if(v==='custom'&&!S.centre) S.centre=centre(); S.preset=v; S.focus=null; update(); };
+$('radius').oninput=e=>{S.radius=+e.target.value; update();};
+$('trackHour').oninput=e=>{S.hour=+e.target.value; S.preset='track'; S.focus=null; update();};
+$('threshold').oninput=e=>{const v=+e.target.value; if(v>0){S.limitM=v; update();}};
+$('zoneList').onclick=e=>{const b=e.target.closest('[data-zone]'); if(b){S.zoneId=b.dataset.zone; S.focus=null; update();}};
+document.querySelectorAll('.type-chip').forEach(b=>b.onclick=()=>{const t=b.dataset.type; S.types=S.types.includes(t)?S.types.filter(x=>x!==t):[...S.types,t]; update();});
+$('countryFilter').onchange=e=>{S.country=e.target.value; update();};
+$('minValue').onchange=e=>{S.minValue=+e.target.value; update();};
+$('clearFilters').onclick=()=>{S.types=[];S.country='';S.minValue=0;$('countryFilter').value='';$('minValue').value='0';update();};
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{S.tab=b.dataset.tab; update();});
+document.querySelectorAll('.group-btn').forEach(b=>b.onclick=()=>{S.group=b.dataset.group; update();});
+$('bannerView').onclick=()=>{S.tab='breakdown';S.group='city';update(); $('tabPanels').scrollTop=0;};
+$('zoomIn').onclick=()=>{S.zoom=Math.min(4,S.zoom*1.5); update();};
+$('zoomOut').onclick=()=>{S.zoom=Math.max(1,S.zoom/1.5); if(S.zoom<1){S.zoom=1;} update();};
+$('zoomFit').onclick=()=>{S.focus=null; S.zoom=S.mode==='typhoon'?Math.max(1,Math.min(4,260/S.radius)):3; update();};
+$('map').addEventListener('click',e=>{
+  if(S.mode!=='typhoon') return;
+  const svg=$('map'), pt=svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY;
+  const p=pt.matrixTransform(svg.getScreenCTM().inverse());
+  S.centre=[7.6-p.y/SCALE, 98+p.x/SCALE]; S.preset='custom'; stopPlay(); update();
+});
+document.addEventListener('click',e=>{
+  const tr=e.target.closest('#topRows tr'); if(tr) openDrawer(tr.dataset.id);
+  const ob=e.target.closest('[data-open]'); if(ob) openDrawer(ob.dataset.open);
+});
+$('topRows').addEventListener('keydown',e=>{ if(e.key==='Enter'||e.key===' '){const tr=e.target.closest('tr'); if(tr){e.preventDefault();openDrawer(tr.dataset.id);}} });
+$('warnRows').addEventListener('change',e=>{ if(e.target.classList.contains('warn-cb')){ const id=e.target.dataset.id; e.target.checked?S.notified.add(id):S.notified.delete(id); update(); } });
+$('drawerClose').onclick=closeDrawer; $('drawerScrim').onclick=closeDrawer;
+$('drawer').addEventListener('keydown',e=>{ if(e.key==='Escape') closeDrawer(); });
+$('drawerWarn').onclick=()=>{ if(!drawerId) return; S.notified.has(drawerId)?S.notified.delete(drawerId):S.notified.add(drawerId); const id=drawerId; update(); openDrawer(id); };
+$('drawerLocate').onclick=()=>{ const p=POLICIES.find(p=>p.id===drawerId); S.focus=[p.lat,p.lng]; S.zoom=3; closeDrawer(); update(); };
+$('btnReset').onclick=()=>{ stopPlay(); const keep=S.notified; S={...structuredClone({...S0,notified:undefined}),notified:keep};
+  $('radius').value=100; $('trackHour').value=18; $('threshold').value=150; $('countryFilter').value=''; $('minValue').value='0'; update(); };
+
+function exportCsv(){
+  const head=['priority','policy_id','customer','city','country','product','insured_value_rm','severity','distance_km','warned'];
+  const lines=[head.join(',')].concat(R.warnList.map((h,i)=>[i+1,h.p.id,`"${h.p.customer}"`,`"${h.p.city}"`,h.p.country,h.p.type,h.p.value,BANDS[h.band],h.d.toFixed(1),S.notified.has(h.p.id)?'yes':'no'].join(',')));
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv'})); a.download='exposure-warn-list.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+$('btnExport').onclick=exportCsv; $('btnExportTop').onclick=exportCsv;
+
+let playTimer=null;
+function setPlayIcon(name){ $('btnPlay').innerHTML=`<i data-lucide="${name}" class="w-5 h-5"></i>`; window.lucide&&lucide.createIcons(); $('btnPlay').setAttribute('aria-label',name==='play'?'Play forecast track':'Pause'); }
+function stopPlay(){ if(playTimer){clearInterval(playTimer);playTimer=null;setPlayIcon('play');} }
+$('btnPlay').onclick=()=>{
+  if(playTimer) return stopPlay();
+  if(S.hour>=48) S.hour=0; S.preset='track'; setPlayIcon('pause');
+  playTimer=setInterval(()=>{ S.hour++; $('trackHour').value=S.hour; update(); if(S.hour>=48) stopPlay(); },220);
+};
+
+/* Boot */
+drawStatic(); render(); window.lucide && lucide.createIcons();
+</script>
+</body>
+</html>
